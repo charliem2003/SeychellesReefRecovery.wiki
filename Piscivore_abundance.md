@@ -1,5 +1,7 @@
 
-# Recovery trajectories of oceanic reef ecosystems following multiple mass coral bleaching events
+# **Supplementary material - Analysis for piscivore abundance**
+
+## Recovery trajectories of oceanic reef ecosystems following multiple mass coral bleaching events
 
 ## *Marine Biology*
 
@@ -19,8 +21,6 @@ CT, USA
 
 \* <c_mason_parker@hotmail.com>
 
-## **Analysis for piscivore abundance**
-
 ### 22/08/2021
 
 Output of the RMarkdown scripts for carrying out the analyses outlined
@@ -35,7 +35,7 @@ analyses for all other taxonomic groups.
 First we will read in and explore the data. Then changes in piscivore
 abundance will be modelled using generalised additive mixed-effects
 models with poisson errors, accounting for the spatial structure of
-sites in the random effects and seasonlity using cyclic cubic spines.
+sites in the random effects and seasonality using cyclic cubic spines.
 
 ``` r
 # load necessary libraries
