@@ -6,7 +6,7 @@ Each document contains details, including all R code used, for the full analysis
 
 A separate document is provided for each component of the reef community investigated:
 
-**[Proportion of Total coral cover](https://github.com/charliem2003/SeychellesReefRecovery/wiki/Total_coral_cover)**
+**[Proportion of total coral cover](https://github.com/charliem2003/SeychellesReefRecovery/wiki/Total_coral_cover)**
 
 **[Proportion of acropora coral cover](https://github.com/charliem2003/SeychellesReefRecovery/wiki/ACP_coral_cover)**
 
