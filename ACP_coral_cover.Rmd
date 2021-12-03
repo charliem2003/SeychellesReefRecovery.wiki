@@ -1,7 +1,7 @@
 ---
 output:
-  pdf_document: default
   github_document: default
+  pdf_document: default
 ---
 
 ```{r setup, include=FALSE}
@@ -29,7 +29,7 @@ knitr::opts_chunk$set(echo = TRUE,
 
 ### 22/08/2021
 
-Output of the RMarkdown scripts for carrying out the analyses outlined in the manuscript along with results figures. A pdf version is attached to the supplementary material, or an html version (recommended) with better formatting is viewable at <https://github.com/charliem2003/SeychellesReefRecovery/wiki> along with analyses for all other taxonomic groups.
+Output of the RMarkdown scripts for carrying out the analyses outlined in the manuscript along with results figures. A pdf version is attached to the supplementary material, or an html version (recommended) with better formatting is viewable at <https://github.com/charliem2003/SeychellesReefRecovery> along with analyses for all other taxonomic groups.
 
 ## Reading in and preparing data
 

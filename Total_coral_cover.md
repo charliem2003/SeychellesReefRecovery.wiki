@@ -27,7 +27,7 @@ Output of the RMarkdown scripts for carrying out the analyses outlined
 in the manuscript along with results figures. A pdf version is attached
 to the supplementary material, or an html version (recommended) with
 better formatting is viewable at
-<https://github.com/charliem2003/SeychellesReefRecovery/wiki> along with
+<https://github.com/charliem2003/SeychellesReefRecovery> along with
 analyses for all other taxonomic groups.
 
 ## Reading in and preparing data
