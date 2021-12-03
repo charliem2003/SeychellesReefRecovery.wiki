@@ -1,0 +1,407 @@
+---
+output:
+  pdf_document: default
+  github_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE,
+                      # cache.rebuild = TRUE,
+                      cache = TRUE)
+```
+
+# **Supplementary material - Analysis for proportion acropora coral cover**
+## Recovery trajectories of oceanic reef ecosystems following multiple mass coral bleaching events
+## *Marine Biology*
+### Fanny Vessaz^1,4^, Charles J. Marsh^7,8^, Jude Bijoux^2^, Gilberte Gendron^3,5^, Christophe Mason-Parker^4,6,\*^
+
+1 Blue Ventures\
+2 Island Biodiversity and Conservation Centre, University of Seychelles\
+3 Seychelles National Parks Authority\
+4 GlobalVision International Seychelles\
+5 Sustainable Ocean Seychelles\
+6 Marine Conservation Society Seychelles\
+7 Department of Ecology and Evolutionary Biology, Yale University, New Haven, CT, USA\
+8 Center for Biodiversity and Global Change, Yale University, New Haven, CT, USA\
+
+\* c_mason_parker@hotmail.com
+
+
+### 22/08/2021
+
+Output of the RMarkdown scripts for carrying out the analyses outlined in the manuscript along with results figures. A pdf version is attached to the supplementary material, or an html version (recommended) with better formatting is viewable at <https://github.com/charliem2003/SeychellesReefRecovery/wiki> along with analyses for all other taxonomic groups.
+
+## Reading in and preparing data
+
+First we will read in and explore the data. Then changes in proportion acropora coral cover will be modelled using generalised additive mixed-effects models with binomial errors, accounting for the spatial structure of sites in the random effects.
+
+```{r message = FALSE}
+# load necessary libraries
+library(data.table)   # read in data using fread
+library(dplyr)
+library(outliers)     # grubb's test for outliers
+library(ggplot2)
+library(gridExtra)
+library(sf)           # plotting spatial objects
+library(mgcv)         # gam functions
+library(itsadug)      # visualisation of model diagnostics
+```
+
+Read in and examine the data:
+```{r}
+data <- fread("LITdata_TP.csv",
+              select = c("Total.ACP", "Sitenumber", "Year", "Month", "Substrate",
+                         "Management", "Thermal_regime", "Depth", "sst", "rain",
+                         "long", "lat"),
+              colClasses = list("factor" = c("Sitenumber", "Substrate", "Management",
+                                             "Thermal_regime", "Depth"),
+                                "numeric" = c("Total.ACP", "Year", "Month", "sst",
+                                              "rain", "long", "lat")))
+data <- dplyr::rename(data, Exposure = Thermal_regime, Precipitation = rain)
+str(data)
+```
+
+We have:
+
+* Total.ACP = proportion of ACP coral cover; 
++ Sitenumber = identity of site - this will be treated a random effect; 
++ Year = samples span from 2005-2018; 
++ Month = numeric for month;
++ Substrate = a 2-level factor of grantic or carbonate substrate; 
++ Management = a 2-level factor of protected or unprotected location; 
++ Exposure = a 2-level factor of whether site was located within bay or not; 
++ Depth = a 2-level factor of deep or shallow depth. Samples from 2005-06 do not have depth data; 
++ sst = monthly sea surface temperature (SST); 
++ Precipitation = monthly mean precipitation.
+
+Treatments at sites are not spread geographically evenly. 
+```{r warning = FALSE}
+gadm <- st_read("seychelles_outline.gpkg", quiet = TRUE)
+
+sites <- data.frame(Substrate  = data$Substrate,
+                    Management = data$Management,
+                    Exposure   = data$Exposure,
+                    Site       = data$Site,
+                    lon        = data$long,
+                    lat        = data$lat)
+sites <- sites[!duplicated(sites), ]
+
+sites <- st_as_sf(sites, coords = c("lon", "lat"),
+                  crs = st_crs("+proj=longlat +datum=WGS84 +no_defs"))
+
+ggplot() +
+  lims(x = c(55.36, 55.44), y = c(-4.68, -4.56)) +
+  geom_sf(data = gadm) +
+  geom_sf(data = sites, aes(cex = Management, colour = Substrate, pch = Exposure))
+```
+
+We therefore repeat analyses on a subsample of sites with greater balance of design to confirm results.
+```{r warning = FALSE}
+sel <- c(8, 9, 10, 11, 13, 14, 15, 16, 18, 19)
+sites$selected <- ifelse(sites$Site %in% sel, TRUE, FALSE)
+dataSubset <- data[data$Sitenumber %in% sel, ]
+
+ggplot() +
+  lims(x = c(55.36, 55.40), y = c(-4.66, -4.62)) +
+  geom_sf(data = gadm) +
+  geom_sf(data = sites[sites$selected == TRUE, ],
+          aes(cex = Management, colour = Substrate, pch = Exposure))
+
+```
+
+### Examination of variables
+
+There is one extreme outlier value in precipitation that needs to be removed
+```{r fig.width = 6, fig.height = 6}
+par(mfrow = c(3, 1), mar = c(4, 4, 1, 1))
+hist(data$Total.ACP, main = NULL, xlab = "Total ACP")
+hist(data$sst, main = NULL, xlab = "Monthly sea surface temperature (SST)")
+hist(data$Precipitation, main = NULL, xlab = "Monthly precipitation")
+```
+
+This is confirmed by the grubb's outlier test and the value must be removed to enable model fitting, where as there are no major issues with the monthly sea surface temperature (SST) or total coral cover data
+```{r collapse = TRUE}
+### SST
+grubbs.test(data$sst)
+
+### Precipitation
+grubbs.test(data$Precipitation)
+```
+
+Remove the precipitation outlier
+```{r}
+data <- data %>%
+  filter(Precipitation < 1000000)
+```
+
+We will also add a higher resolution time variable which is the number of months from the start of the survey, rather than year
+```{r}
+data$YearMonth <- (((data$Year - 2005) * 12) + data$Month) - 9
+# the 9 is because the first surveys were in october
+```
+
+There doesn't appear to be interactions between year and SST or precipitation, but there is a non-linear effect of Year. It also looks like there are different intercepts for management or substrate, but only minor differences in slopes - we will test them in case.
+```{r warning = FALSE, message = FALSE}
+p1 <- ggplot(data, aes(Year, Total.ACP, colour = Substrate)) +
+  theme(legend.position = "bottom") +
+  labs(x = "Year", y = "Proportion coral cover") +
+  geom_point() +
+  geom_smooth(method = "loess")
+
+p2 <- ggplot(data, aes(Year, Total.ACP, colour = Management)) +
+  theme(legend.position = "bottom") +
+  labs(x = "Year", y = "Proportion coral cover") +
+  geom_point() +
+  geom_smooth(method = "loess")
+
+p3 <- ggplot(data, aes(Year, Total.ACP, colour = Depth)) +
+  theme(legend.position = "bottom") +
+  labs(x = "Year", y = "Proportion coral cover") +
+  geom_point() +
+  geom_smooth(method = "loess")
+
+p4 <- ggplot(data, aes(Year, Total.ACP, colour = Exposure)) +
+  theme(legend.position = "bottom") +
+  labs(x = "Year", y = "Proportion coral cover") +
+  geom_point() +
+  geom_smooth(method = "loess")
+grid.arrange(p1, p2, p3, p4, ncol = 2, nrow = 2)
+```
+
+It is unlikely that non-linear terms are required for precipitation or sea-surface temperature.
+```{r message = FALSE, fig.width = 8, fig.height = 5}
+p1 <- ggplot(data, aes(sst, Total.ACP, colour = Substrate)) +
+  theme(legend.position = "bottom") +
+  labs(x = "Monthly sea surface temperature (SST)", y = "Proportion ACP") +
+  geom_point() +
+  geom_smooth(method = "loess")
+
+p2 <- ggplot(data, aes(Precipitation, Total.ACP, colour = Management)) +
+  theme(legend.position = "bottom") +
+  labs(x = "Monthly precipitation", y = "Proportion ACP") +
+  geom_point() +
+  geom_smooth(method = "loess")
+grid.arrange(p1, p2, ncol = 2, nrow = 1)
+
+```
+
+And there are no major correlations between the continuous predictors.
+```{r}
+pairs(~ sst + Precipitation + YearMonth, data = data, panel = panel.smooth)
+```
+
+## Model fitting
+
+We investigated the change in proportion coral cover using logistic generalised additive mixed-effects models. We will fit a random effects structure of varying intercept of site, but not with varying slopes as sites are geographically close together in relation to the spatial stucture of the climate variables. We are also interested in the interactions between Year and Management, and Year and Substrate.
+
+First the the full model, including an interaction smooth term between Year and Management and Year and Substrate, and site as a random effect.
+```{r}
+mod1 <- bam(Total.ACP ~ Management + Substrate + sst + Precipitation + Depth + Exposure +
+                  s(YearMonth, by = Management) + s(YearMonth, by = Substrate) + 
+                  s(Sitenumber, bs = "re"), 
+               family = "binomial", method = "ML", data = data)
+```
+
+The residuals are a little skewed and we will have to bear that in mind when interpreting results.
+```{r fig.width = 10, fig.height = 4}
+par(mfrow = c(1, 2))
+check_resid(mod1, split_pred = "Sitenumber", select = c(1, 2), ask = FALSE)
+```
+
+But potentially we may have some autocorrelation structure in the residuals
+```{r}
+acf_resid(mod1)
+```
+
+There is a small issue with autocorrelation. We can fit a model with an AR term for comparison to make sure.
+```{r}
+dataAR <- start_event(data, column = "YearMonth", event = c("Sitenumber"))
+mod1AR1 <- bam(Total.ACP ~ Management + Substrate + sst + Precipitation + Depth +Exposure+
+                  s(YearMonth, by = Management) + s(YearMonth, by = Substrate) + 
+                  s(Sitenumber, bs = "re"), 
+               family = "binomial", method = "ML", data = dataAR,
+                AR.start = dataAR$start.event)
+```
+
+There is no improvement from adding an AR term
+```{r fig.height = 4, fig.width = 7}
+par(mfrow = c(1, 2), mar = c(4, 4, 4, 1))
+pacf(resid(mod1)   , ylim = c(-0.03, 0.25), main = "pACF")
+pacf(resid(mod1AR1), ylim = c(-0.03, 0.25), main = "pACF - Year")
+```
+
+First ets examine the interaction between year and management
+```{r}
+summary(mod1)
+```
+
+Yes, the interaction should be removed
+```{r}
+mod2  <- update(mod1, .~. -s(YearMonth, by = Management))
+compareML(mod1, mod2, print.output = TRUE, suggest.report = TRUE)
+```
+
+We can see strong effects of the interaction between Year and Substrate now, but less support for depth, Exposure, precipitation. sst and Management.
+```{r}
+summary(mod2)
+```
+
+We can try removing them in turn. It looks like there is strong support for removing Depth.
+```{r warning = FALSE}
+mod3a  <- update(mod2, .~. -Exposure)
+mod3b  <- update(mod2, .~. -Depth)
+mod3c  <- update(mod2, .~. -Precipitation)
+mod3d  <- update(mod2, .~. -sst)
+
+### look at the comparisons against the previous model
+data.frame(model = c("mod2", "mod3a", "mod3b", "mod3c", "mod3d"),
+           AIC = c(AIC(mod2), AIC(mod3a), AIC(mod3b), AIC(mod3c), AIC(mod3d)),
+           Score = c(compareML(mod2, mod3a, print.output = FALSE)$m1$Score,
+                     compareML(mod2, mod3a, print.output = FALSE)$m2$Score,
+                     compareML(mod2, mod3b, print.output = FALSE)$m2$Score,
+                     compareML(mod2, mod3c, print.output = FALSE)$m2$Score,
+                     compareML(mod2, mod3d, print.output = FALSE)$m2$Score),
+           p.val = c(NA,
+                     compareML(mod2, mod3a, print.output = FALSE)$table[2, "p.value"],
+                     compareML(mod2, mod3b, print.output = FALSE)$table[2, "p.value"],
+                     compareML(mod2, mod3c, print.output = FALSE)$table[2, "p.value"],
+                     compareML(mod2, mod3d, print.output = FALSE)$table[2, "p.value"]))
+```
+
+And continue examining removing the other predictors
+```{r}
+summary(mod3b)
+```
+
+Next we remove thermal regime
+```{r warning = FALSE}
+mod4a  <- update(mod3b, .~. -Exposure)
+mod4b  <- update(mod3b, .~. -Precipitation)
+mod4c  <- update(mod3b, .~. -sst)
+
+### look at the comparisons against the previous model
+data.frame(model = c("mod3b", "mod4a", "mod4b", "mod4c"),
+           AIC = c(AIC(mod3b), AIC(mod4a), AIC(mod4b), AIC(mod4c)),
+           Score = c(compareML(mod3b, mod4a, print.output = FALSE)$m1$Score,
+                     compareML(mod3b, mod4a, print.output = FALSE)$m2$Score,
+                     compareML(mod3b, mod4b, print.output = FALSE)$m2$Score,
+                     compareML(mod3b, mod4c, print.output = FALSE)$m2$Score),
+           p.val = c(NA,
+                     compareML(mod3b, mod4a, print.output = FALSE)$table[2, "p.value"],
+                     compareML(mod3b, mod4b, print.output = FALSE)$table[2, "p.value"],
+                     compareML(mod3b, mod4c, print.output = FALSE)$table[2, "p.value"]))
+```
+
+Precipitation and SST still need investigating
+```{r}
+summary(mod4a)
+```
+
+We can remove precipitation
+```{r warning = FALSE}
+mod5a  <- update(mod4a, .~. -Precipitation)
+mod5b  <- update(mod4a, .~. -sst)
+
+### look at the comparisons against the previous model
+data.frame(model = c("mod4a", "mod5a", "mod5b"),
+           AIC = c(AIC(mod4a), AIC(mod5a), AIC(mod5b)),
+           Score = c(compareML(mod4a, mod5a, print.output = FALSE)$m1$Score,
+                     compareML(mod4a, mod5a, print.output = FALSE)$m2$Score,
+                     compareML(mod4a, mod5b, print.output = FALSE)$m2$Score),
+           p.val = c(NA,
+                     compareML(mod4a, mod5a, print.output = FALSE)$table[2, "p.value"],
+                     compareML(mod4a, mod5b, print.output = FALSE)$table[2, "p.value"]))
+```
+
+And SST?
+```{r}
+summary(mod5a)
+```
+
+Yes, SST should also be removed
+```{r warning = FALSE}
+mod6  <- update(mod5a, .~. -sst)
+compareML(mod5b, mod6, print.output = TRUE, suggest.report = TRUE)
+```
+
+All remaining terms are significant. The summary of final model
+```{r}
+summary(mod6)
+```
+
+A final check of the residuals suggests no major issues
+```{r fig.width = 8, fig.height = 6}
+par(mfrow = c(2, 2))
+diagnostics(mod6, ask = FALSE, print.summary = FALSE, plot = c(1, 3, 4))
+pacf(resid(mod6), main = "pACF")
+```
+
+And a look at the partial effects of all remaining model terms
+```{r fig.width = 10}
+plot(mod6, pages = 1, all.terms = TRUE, shade = TRUE)
+```
+
+### Check results with subsampled data
+
+Finally, rebuild the model using only the subsampled data.
+```{r}
+dataSubset$YearMonth <- (((dataSubset$Year - 2005) * 12) + dataSubset$Month) - 9
+# the 9 is because the first surveys were in october
+
+mod6sub <- bam(Total.ACP ~ Substrate + Management + s(YearMonth, by = Substrate) + 
+                 s(Sitenumber, bs = "re"), data = dataSubset)
+summary(mod6sub)
+```
+
+The results of the model are very similar to that using the full data set suggesting the full model is robust to it's unbalanced design.
+
+## Plot the response curves
+
+These are the summed effects (excluding the random efects).
+```{r fig.width = 10, fig.height = 5}
+dd <- expand.grid(YearMonth = seq(1, max(data$YearMonth), 1),
+                  Substrate = c("Carbonate", "Granitic"),
+                  Management = c("Protected", "Unprotected"),
+                  Sitenumber = 21)
+pred <- predict(mod6, newdata = dd, se = TRUE, terms = NULL, type = "response",
+                 exclude = "s(Sitenumber)")
+dd$pred <- pred$fit
+dd$ll   <- pred$fit - pred$se.fit
+dd$ul   <- pred$fit + pred$se.fit
+
+### raw means
+means <- data %>%
+  group_by(Management, Substrate, Year) %>%
+  summarise(meanACP = mean(Total.ACP), seACP = sd(Total.ACP) / length(Total.ACP))
+means$YearMonth <- ((means$Year - 2004) * 11) - 6
+
+### plot
+p <- ggplot() +
+  theme(panel.grid = element_blank(),
+        panel.background = element_rect(fill = NA, colour = "black"),
+        legend.position = "bottom") +
+  facet_wrap(~Management) +
+  labs(x = "Year", y = "Acropora cover") +
+  scale_x_continuous(breaks = seq(9, 163, 12), labels = 2006:2018) +
+  geom_ribbon(data = dd,
+              aes(YearMonth, pred, ymin = ll, ymax = ul,
+                  group = Substrate, colour = Substrate),
+              alpha = 0.25, colour = NA) +
+  geom_line(data = dd,
+            aes(YearMonth, pred, group = Substrate, colour = Substrate),
+            lwd = 2)
+
+p + geom_point(data = means,
+               aes(x = YearMonth, y = meanACP, group = Substrate, colour = Substrate)) +
+  geom_errorbar(data = means,
+                aes(x = YearMonth, y = meanACP,
+                    ymin = meanACP - seACP, ymax = meanACP + seACP,
+                    group = Substrate, colour = Substrate),
+                width = 0.3) +
+  geom_line(data = means,
+            aes(x = YearMonth, y = meanACP, group = Substrate, colour = Substrate))
+```
+
+```{r}
+sessionInfo()
+```
