@@ -1,0 +1,11 @@
+base
+data.table
+dplyr
+outliers
+ggplot2
+gridExtra
+sf
+nlme
+mgcv
+plotfunctions
+itsadug
